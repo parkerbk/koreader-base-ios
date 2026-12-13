@@ -798,6 +798,10 @@ function S.waitForEvent(sec, usec)
             button = event.gbutton.button,
             state = event.gbutton.down,
         })
+    elseif event.type == SDL.SDL_EVENT_USER then
+        -- Posted by native code (on iOS, platform/ios/NativeBridge.swift) to
+        -- wake the input loop when it has something for Lua.
+        genEmuEvent(C.EV_SDL, event.type, event.user.code)
     elseif event.type == SDL.SDL_EVENT_QUIT then
         -- NOTE: Generated on SIGTERM, among other things. (Not SIGINT, because LuaJIT already installs a handler for that).
         -- send Alt + F4
