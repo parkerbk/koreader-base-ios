@@ -175,7 +175,12 @@ function framebuffer:_render(bb, x, y, w, h)
     -- Match the bezel color to night-mode state so the letterbox
     -- bars blend with KOReader's UI: white in normal mode, black in
     -- night mode. bb:getInverse() == 1 when night mode is on.
-    if bb:getInverse() == 1 then
+    -- The app can set bezel_color, a function returning r, g, b, to match
+    -- what it shows instead.
+    if self.bezel_color then
+        local r, g, b = self.bezel_color()
+        SDL.SDL.SDL_SetRenderDrawColor(SDL.renderer, r, g, b, 0xFF)
+    elseif bb:getInverse() == 1 then
         SDL.SDL.SDL_SetRenderDrawColor(SDL.renderer, 0, 0, 0, 0xFF)
     else
         SDL.SDL.SDL_SetRenderDrawColor(SDL.renderer, 0xFF, 0xFF, 0xFF, 0xFF)
