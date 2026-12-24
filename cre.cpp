@@ -758,6 +758,16 @@ static int invalidateCacheFile(lua_State *L) {
     return 0;
 }
 
+// Brings the cache file up to date while the document stays open: it's otherwise
+// only complete once closed, and an app that gets killed never does that.
+// Returns true if it's complete, false if it couldn't be done in max_ms.
+static int updateCacheFile(lua_State *L) {
+    CreDocument *doc = (CreDocument*) luaL_checkudata(L, 1, "credocument");
+    CRTimerUtil max_time(luaL_checkint(L, 2));
+    lua_pushboolean(L, doc->dom_doc->hasCacheFile() && doc->dom_doc->updateMap(max_time) == CR_DONE);
+    return 1;
+}
+
 static int getCacheFilePath(lua_State *L) {
     CreDocument *doc = (CreDocument*) luaL_checkudata(L, 1, "credocument");
     lString32 cache_path = doc->dom_doc->getCacheFilePath();
@@ -4522,6 +4532,7 @@ static const struct luaL_Reg credocument_meth[] = {
     {"hasCacheFile", hasCacheFile},
     {"isCacheFileStale", isCacheFileStale},
     {"invalidateCacheFile", invalidateCacheFile},
+    {"updateCacheFile", updateCacheFile},
     {"getCacheFilePath", getCacheFilePath},
     {"updateTocAndPageMap", updateTocAndPageMap},
     {"getStatistics", getStatistics},
