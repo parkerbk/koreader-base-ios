@@ -716,6 +716,10 @@ function S.waitForEvent(sec, usec)
         else
             pointers[slot] = nil
         end
+    elseif event.type == SDL.SDL_EVENT_FINGER_CANCELED then
+        -- The system took the touch over. It must not end as a tap or a swipe.
+        finger_pointers[tonumber(event.tfinger.fingerID)] = nil
+        genEmuEvent(C.EV_SDL, event.type, 0)
     elseif event.type == SDL.SDL_EVENT_MOUSE_BUTTON_DOWN and shouldHandleMousePointer(event.button.which)
         or event.type == SDL.SDL_EVENT_FINGER_DOWN then
         local is_finger = event.type == SDL.SDL_EVENT_FINGER_DOWN

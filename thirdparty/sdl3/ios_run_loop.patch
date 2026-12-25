@@ -1,0 +1,152 @@
+diff -ruN a/src/events/SDL_events.c b/src/events/SDL_events.c
+--- a/src/events/SDL_events.c	2026-12-25 15:04:14
++++ b/src/events/SDL_events.c	2026-12-25 15:17:39
+@@ -46,6 +46,12 @@
+ #include "../video/android/SDL_androidevents.h"
+ #endif
+ 
++#ifdef SDL_PLATFORM_IOS
++// The header is Objective-C.
++extern void UIKit_WaitForEvents(Uint64 timeoutNS);
++extern void UIKit_WakeEventLoop(void);
++#endif
++
+ #ifdef SDL_PLATFORM_UNIX
+ #include "../tray/SDL_tray_utils.h"
+ #endif
+@@ -1780,7 +1786,12 @@
+             return true;
+         }
+ 
++#ifdef SDL_PLATFORM_IOS
++        // An open game controller asks for a poll every millisecond: once a frame will do.
++        Uint64 delay = SDL_max((Uint64)SDL_events_get_polling_interval(), SDL_MS_TO_NS(16));
++#else
+         Uint64 delay = EVENT_POLL_INTERVAL_NS;
++#endif
+         if (timeoutNS > 0) {
+             Uint64 now = SDL_GetTicksNS();
+             if (now >= expiration) {
+@@ -1789,7 +1800,11 @@
+             }
+             delay = SDL_min((expiration - now), delay);
+         }
++#ifdef SDL_PLATFORM_IOS
++        UIKit_WaitForEvents(delay);
++#else
+         SDL_DelayNS(delay);
++#endif
+     }
+ #endif // SDL_PLATFORM_ANDROID
+ }
+@@ -1817,6 +1832,13 @@
+     if (SDL_PeepEvents(event, 1, SDL_ADDEVENT, 0, 0) <= 0) {
+         return false;
+     }
++
++#ifdef SDL_PLATFORM_IOS
++    // The main thread may be waiting in its run loop. The sentinel is its own.
++    if (event->common.type != SDL_EVENT_POLL_SENTINEL) {
++        UIKit_WakeEventLoop();
++    }
++#endif
+ 
+     return true;
+ }
+diff -ruN a/src/video/uikit/SDL_uikitevents.h b/src/video/uikit/SDL_uikitevents.h
+--- a/src/video/uikit/SDL_uikitevents.h	2026-12-25 15:04:14
++++ b/src/video/uikit/SDL_uikitevents.h	2026-12-25 15:04:14
+@@ -29,6 +29,8 @@
+ 
+ extern Uint64 UIKit_GetEventTimestamp(NSTimeInterval nsTimestamp);
+ extern void UIKit_PumpEvents(SDL_VideoDevice *_this);
++extern void UIKit_WaitForEvents(Uint64 timeoutNS);
++extern void UIKit_WakeEventLoop(void);
+ 
+ extern void SDL_InitGCKeyboard(void);
+ extern void SDL_QuitGCKeyboard(void);
+diff -ruN a/src/video/uikit/SDL_uikitevents.m b/src/video/uikit/SDL_uikitevents.m
+--- a/src/video/uikit/SDL_uikitevents.m	2026-12-25 15:04:14
++++ b/src/video/uikit/SDL_uikitevents.m	2026-12-25 15:27:29
+@@ -147,6 +147,54 @@
+     return timestamp;
+ }
+ 
++/* Waiting for events in the run loop, rather than asleep outside of it: UIKit
++ * gets touches, animations and main queue work done as they come, and a wait
++ * with nothing going on doesn't have to be cut into milliseconds. */
++#define UIKIT_ACTIVE_NS SDL_MS_TO_NS(500)
++#define UIKIT_ACTIVE_WAIT_NS SDL_MS_TO_NS(8)
++#define UIKIT_IDLE_WAIT_NS SDL_MS_TO_NS(100)
++
++static CFRunLoopSourceRef uikit_wake_source;
++static Uint64 uikit_last_active;
++
++static void UIKit_WakePerform(void *info)
++{
++    // Being handled is enough: it ends the wait.
++}
++
++void UIKit_WakeEventLoop(void)
++{
++    // Stays signaled until the run loop gets to it, so none is ever missed.
++    if (uikit_wake_source) {
++        CFRunLoopSourceSignal(uikit_wake_source);
++        CFRunLoopWakeUp(CFRunLoopGetMain());
++    }
++}
++
++void UIKit_WaitForEvents(Uint64 timeoutNS)
++{
++    if (!UIKit_EventPumpEnabled || ![NSThread isMainThread]) {
++        SDL_DelayNS(SDL_min(timeoutNS, UIKIT_ACTIVE_WAIT_NS));
++        return;
++    }
++    if (!uikit_wake_source) {
++        CFRunLoopSourceContext context = { 0 };
++        context.perform = UIKit_WakePerform;
++        uikit_wake_source = CFRunLoopSourceCreate(NULL, 0, &context);
++        CFRunLoopAddSource(CFRunLoopGetMain(), uikit_wake_source, kCFRunLoopDefaultMode);
++        // An event from before there was a source to signal.
++        return;
++    }
++    /* The wait ends as soon as a touch or anything else has been handled. What only
++     * runs in the tracking mode (a scroll view under a finger) gets its turn in
++     * UIKit_PumpEvents, so go back there every frame while anything goes on. */
++    bool active = SDL_GetTicksNS() - uikit_last_active < UIKIT_ACTIVE_NS;
++    timeoutNS = SDL_min(timeoutNS, active ? UIKIT_ACTIVE_WAIT_NS : UIKIT_IDLE_WAIT_NS);
++    if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, (CFTimeInterval)timeoutNS / SDL_NS_PER_SECOND, TRUE) == kCFRunLoopRunHandledSource) {
++        uikit_last_active = SDL_GetTicksNS();
++    }
++}
++
+ void UIKit_PumpEvents(SDL_VideoDevice *_this)
+ {
+     if (!UIKit_EventPumpEnabled) {
+@@ -159,17 +207,25 @@
+        to touch input), but not long enough to introduce a significant
+        delay in the rest of the app.
+     */
+-    const CFTimeInterval seconds = 0.000002;
++    // Zero: anything more has the run loop set up a timer each time, and touches
++    // get the time they need in UIKit_WaitForEvents.
++    const CFTimeInterval seconds = 0;
+ 
+     // Pump most event types.
+     SInt32 result;
+     do {
+         result = CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, TRUE);
++        if (result == kCFRunLoopRunHandledSource) {
++            uikit_last_active = SDL_GetTicksNS();
++        }
+     } while (result == kCFRunLoopRunHandledSource);
+ 
+     // Make sure UIScrollView objects scroll properly.
+     do {
+         result = CFRunLoopRunInMode((CFStringRef)UITrackingRunLoopMode, seconds, TRUE);
++        if (result == kCFRunLoopRunHandledSource) {
++            uikit_last_active = SDL_GetTicksNS();
++        }
+     } while (result == kCFRunLoopRunHandledSource);
+ 
+     // See the comment in the function definition.

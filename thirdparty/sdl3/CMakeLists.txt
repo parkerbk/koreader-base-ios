@@ -3,6 +3,8 @@ list(APPEND PATCH_FILES
     # Remove workarounds for standalone applications and add
     # a couple of actions to be used from the osx main menu.
     cocoa.patch
+    # iOS: wait for events in the run loop instead of polling every millisecond.
+    ios_run_loop.patch
 )
 if(EMULATE_READER)
     # Allow pkg-config config access to system packages.
