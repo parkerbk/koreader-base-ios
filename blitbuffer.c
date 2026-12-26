@@ -830,6 +830,70 @@ void BB_blend_RGB_multiply_rect(BlitBuffer * restrict bb, unsigned int x, unsign
     }
 }
 
+// Maps black to one color and white to another, and what's between to between them, per channel
+void BB_map_RGB_rect(BlitBuffer * restrict bb, unsigned int x, unsigned int y, unsigned int w, unsigned int h, const ColorRGB24 * restrict black, const ColorRGB24 * restrict white) {
+    const int bb_type = GET_BB_TYPE(bb);
+    const int bb_rotation = GET_BB_ROTATION(bb);
+#define MAP_CHANNEL(v, c) ((uint8_t) DIV_255((v) * white->c + (0xFF - (v)) * black->c))
+    switch (bb_type) {
+        case TYPE_BB8:
+        case TYPE_BB8A:
+            {
+                const uint8_t black_y8 = RGB_To_A(black->r, black->g, black->b);
+                const uint8_t white_y8 = RGB_To_A(white->r, white->g, white->b);
+                for (unsigned int j = y; j < y + h; j++) {
+                    for (unsigned int i = x; i < x + w; i++) {
+                        if (bb_type == TYPE_BB8) {
+                            Color8 * restrict dstptr;
+                            BB_GET_PIXEL(bb, bb_rotation, Color8, i, j, &dstptr);
+                            dstptr->a = (uint8_t) DIV_255(dstptr->a * white_y8 + (0xFF - dstptr->a) * black_y8);
+                        } else {
+                            Color8A * restrict dstptr;
+                            BB_GET_PIXEL(bb, bb_rotation, Color8A, i, j, &dstptr);
+                            dstptr->a = (uint8_t) DIV_255(dstptr->a * white_y8 + (0xFF - dstptr->a) * black_y8);
+                        }
+                    }
+                }
+            }
+            break;
+        case TYPE_BBRGB16:
+            for (unsigned int j = y; j < y + h; j++) {
+                for (unsigned int i = x; i < x + w; i++) {
+                    ColorRGB16 * restrict dstptr;
+                    BB_GET_PIXEL(bb, bb_rotation, ColorRGB16, i, j, &dstptr);
+                    const uint8_t r = MAP_CHANNEL(ColorRGB16_GetR(dstptr->v), r);
+                    const uint8_t g = MAP_CHANNEL(ColorRGB16_GetG(dstptr->v), g);
+                    const uint8_t b = MAP_CHANNEL(ColorRGB16_GetB(dstptr->v), b);
+                    dstptr->v = (uint16_t) RGB_To_RGB16(r, g, b);
+                }
+            }
+            break;
+        case TYPE_BBRGB24:
+            for (unsigned int j = y; j < y + h; j++) {
+                for (unsigned int i = x; i < x + w; i++) {
+                    ColorRGB24 * restrict dstptr;
+                    BB_GET_PIXEL(bb, bb_rotation, ColorRGB24, i, j, &dstptr);
+                    dstptr->r = MAP_CHANNEL(dstptr->r, r);
+                    dstptr->g = MAP_CHANNEL(dstptr->g, g);
+                    dstptr->b = MAP_CHANNEL(dstptr->b, b);
+                }
+            }
+            break;
+        case TYPE_BBRGB32:
+            for (unsigned int j = y; j < y + h; j++) {
+                for (unsigned int i = x; i < x + w; i++) {
+                    ColorRGB32 * restrict dstptr;
+                    BB_GET_PIXEL(bb, bb_rotation, ColorRGB32, i, j, &dstptr);
+                    dstptr->r = MAP_CHANNEL(dstptr->r, r);
+                    dstptr->g = MAP_CHANNEL(dstptr->g, g);
+                    dstptr->b = MAP_CHANNEL(dstptr->b, b);
+                }
+            }
+            break;
+    }
+#undef MAP_CHANNEL
+}
+
 // Fancier variant if we ever want to honor color's alpha...
 // Function name is a slight misnommer, as we're essentially doing (color MUL rect) OVER rect
 void BB_blend_RGB32_multiply_rect(BlitBuffer * restrict bb, unsigned int x, unsigned int y, unsigned int w, unsigned int h, const ColorRGB32 * restrict color) {

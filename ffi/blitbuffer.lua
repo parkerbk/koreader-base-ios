@@ -123,6 +123,7 @@ void BB_fill_rect_RGB32(BlitBuffer * restrict bb, unsigned int x, unsigned int y
 void BB_blend_rect(BlitBuffer * restrict bb, unsigned int x, unsigned int y, unsigned int w, unsigned int h, const Color8A * restrict color);
 void BB_blend_RGB32_over_rect(BlitBuffer * restrict bb, unsigned int x, unsigned int y, unsigned int w, unsigned int h, const ColorRGB32 * restrict color);
 void BB_blend_RGB_multiply_rect(BlitBuffer * restrict bb, unsigned int x, unsigned int y, unsigned int w, unsigned int h, const ColorRGB24 * restrict color);
+void BB_map_RGB_rect(BlitBuffer * restrict bb, unsigned int x, unsigned int y, unsigned int w, unsigned int h, const ColorRGB24 * restrict black, const ColorRGB24 * restrict white);
 void BB_blend_RGB32_multiply_rect(BlitBuffer * restrict bb, unsigned int x, unsigned int y, unsigned int w, unsigned int h, const ColorRGB32 * restrict color);
 void BB_saturate_rect(BlitBuffer * restrict bb, unsigned int x, unsigned int y, unsigned int w, unsigned int h, double saturation);
 void BB_invert_rect(BlitBuffer * restrict bb, unsigned int x, unsigned int y, unsigned int w, unsigned int h);
@@ -2388,6 +2389,36 @@ function BB_mt.__index:multiplyRectRGB(x, y, w, h, color)
             x, y, w, h, c)
     else
         self:paintRect(x, y, w, h, c, self.setPixelMultiply)
+    end
+end
+
+--[[
+Recolor a rectangular area: black becomes one color, white another, and what's
+between falls between them, for each channel.
+
+@param x X coordinate
+@param y Y coordinate
+@param w width
+@param h height
+@param black color for black (alpha is ignored)
+@param white color for white (alpha is ignored)
+--]]
+function BB_mt.__index:mapRectRGB(x, y, w, h, black, white)
+    black, white = black:getColorRGB24(), white:getColorRGB24()
+    x, y, w, h = self:getBoundedRect(x, y, w, h)
+    if w <= 0 or h <= 0 then return end
+    if self:canUseCbb() then
+        cblitbuffer.BB_map_RGB_rect(ffi.cast(P_BlitBuffer, self), x, y, w, h, black, white)
+        return
+    end
+    local function map(v, b, l)
+        return floor((v * l + (0xFF - v) * b) / 0xFF + 0.5)
+    end
+    for j = y, y + h - 1 do
+        for i = x, x + w - 1 do
+            local c = self:getPixel(i, j):getColorRGB24()
+            self:setPixel(i, j, ColorRGB24(map(c.r, black.r, white.r), map(c.g, black.g, white.g), map(c.b, black.b, white.b)))
+        end
     end
 end
 
